@@ -1,0 +1,57 @@
+# Только сервер. Стенд для проверки образа — deploy/docker-compose.smoke.yml
+# (ops-mcp разбирает именно этот файл, поэтому лишних сервисов здесь нет).
+#
+# Порядок: cp .env.example .env  →  docker compose up -d --build
+# Обновление: git pull --rebase && docker compose up -d --build  (НЕ restart)
+services:
+  vkturn-server:
+    build:
+      context: .
+      target: server
+      # Сеть сборки и аргументы ниже нужны только за прокси с перехватом TLS или при
+      # лимите Docker Hub; по умолчанию они пусты и ничего не меняют (см. .env.example).
+      network: ${VKTURN_BUILD_NETWORK:-default}
+      args:
+        VERSION: ${VKTURN_VERSION:-dev}
+        GO_IMAGE: ${VKTURN_GO_IMAGE:-golang:1.26-alpine}
+        GOEXPERIMENT: ${VKTURN_GOEXPERIMENT:-}
+        CA_BUNDLE_PEM: ${VKTURN_CA_BUNDLE_PEM:-}
+        HTTPS_PROXY:
+        https_proxy:
+    image: my-vk-turn-tunnel/vkturn-server:${VKTURN_VERSION:-local}
+    container_name: vkturn-server
+    # Хостовая сеть: серверу нужен локальный WireGuard на 127.0.0.1 хоста, а
+    # порт опубликован «как есть». Это же значит, что Docker НЕ открывает порт
+    # мимо ufw (как делает при ports:) — правило ufw нужно добавить самому,
+    # см. docs/DEPLOY.md.
+    network_mode: host
+    restart: unless-stopped
+    user: "10001:10001"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 256m
+    pids_limit: 256
+    cpus: 2.0
+    stop_grace_period: 15s
+    environment:
+      GOMEMLIMIT: 160MiB
+      VKTURN_LISTEN: ${VKTURN_LISTEN:-0.0.0.0:56010}
+      VKTURN_CONNECT: ${VKTURN_CONNECT:-127.0.0.1:51820}
+      VKTURN_ADMIN: ${VKTURN_ADMIN:-127.0.0.1:56011}
+      VKTURN_MAX_SESSIONS: ${VKTURN_MAX_SESSIONS:-256}
+      VKTURN_MAX_PER_IP: ${VKTURN_MAX_PER_IP:-128}
+      VKTURN_MAX_HANDSHAKES: ${VKTURN_MAX_HANDSHAKES:-64}
+      VKTURN_HANDSHAKE_TIMEOUT: ${VKTURN_HANDSHAKE_TIMEOUT:-15s}
+      VKTURN_IDLE_TIMEOUT: ${VKTURN_IDLE_TIMEOUT:-5m}
+      VKTURN_GROUP_GRACE: ${VKTURN_GROUP_GRACE:-60s}
+      VKTURN_DOWNLINK_PACE: ${VKTURN_DOWNLINK_PACE:-0}
+      VKTURN_MAX_PAYLOAD: ${VKTURN_MAX_PAYLOAD:-1450}
+      VKTURN_LOG_LEVEL: ${VKTURN_LOG_LEVEL:-info}
+      VKTURN_LOG_UNKNOWN_CONTROL: ${VKTURN_LOG_UNKNOWN_CONTROL:-false}
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: "3"

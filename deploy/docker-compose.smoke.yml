@@ -1,0 +1,57 @@
+# Стенд проверки образа. Накладывается ПОВЕРХ боевого docker-compose.yml, чтобы
+# проверять ровно те же ограничения (user, read_only, cap_drop, healthcheck), и
+# отдельным проектом, поэтому боевой контейнер не затрагивает.
+# Запуск целиком — scripts/docker_smoke.sh.
+#
+# Пути здесь — от каталога ПЕРВОГО файла (docker-compose.yml, корень репозитория),
+# а не от deploy/: так compose склеивает несколько -f. Поэтому context: «.».
+services:
+  vkturn-server:
+    container_name: vkturn-smoke-server
+    image: vkturn-smoke/vkturn-server:local
+    environment:
+      VKTURN_LISTEN: 127.0.0.1:${SMOKE_PORT:-56090}
+      VKTURN_CONNECT: 127.0.0.1:${SMOKE_WG_PORT:-51899}
+      VKTURN_ADMIN: 127.0.0.1:${SMOKE_ADMIN_PORT:-56091}
+      VKTURN_LOG_LEVEL: debug
+    # Боевой интервал — 30 с, на стенде столько ждать незачем. Команду проверки
+    # повторяем явно: так она точно та же, что и в образе.
+    healthcheck:
+      test: ["CMD", "/vkturn-server", "-healthcheck"]
+      interval: 2s
+      timeout: 3s
+      start_period: 1s
+      retries: 5
+    depends_on:
+      - wg-echo
+
+  # Эхо вместо WireGuard: вернувшийся пакет доказывает весь путь клиент → сервер → «WG» → клиент.
+  wg-echo:
+    build:
+      context: .
+      target: loopcheck
+      network: ${VKTURN_BUILD_NETWORK:-default}
+      args:
+        GO_IMAGE: ${VKTURN_GO_IMAGE:-golang:1.26-alpine}
+        GOEXPERIMENT: ${VKTURN_GOEXPERIMENT:-}
+        CA_BUNDLE_PEM: ${VKTURN_CA_BUNDLE_PEM:-}
+        HTTPS_PROXY:
+        https_proxy:
+    image: vkturn-smoke/loopcheck:local
+    container_name: vkturn-smoke-wg-echo
+    command: ["echo-wg", "--listen", "127.0.0.1:${SMOKE_WG_PORT:-51899}"]
+    network_mode: host
+    read_only: true
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+
+  probe:
+    image: vkturn-smoke/loopcheck:local
+    profiles: ["probe"]
+    command: ["probe", "--server", "127.0.0.1:${SMOKE_PORT:-56090}", "--conns", "3", "--packets", "20", "--timeout", "20s"]
+    network_mode: host
+    read_only: true
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
